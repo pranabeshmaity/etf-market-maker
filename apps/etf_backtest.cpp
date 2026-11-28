@@ -10,12 +10,12 @@
 // or on a slice cut with itch_filter:
 //   ./build/etf_backtest qqq_slice.itch --test 10:00-11:00
 
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -87,6 +87,9 @@ void report(const BacktestResult& r) {
               clock(c.calib_start).c_str(), clock(c.calib_end).c_str(), clock(c.test_start).c_str(),
               clock(test_end).c_str(), static_cast<unsigned long long>(c.tick_ns / kMs),
               static_cast<unsigned long long>(c.latency_ns / 1000));
+  if (c.cross_fill < 1.0)
+    std::printf("  cautious fills: a new contra order at our price fills only %.0f%% of its size against us\n",
+                100.0 * c.cross_fill);
 
   const SignalStats& s = r.signal;
   if (!s.calibrated) {
@@ -163,7 +166,24 @@ void report(const BacktestResult& r) {
 }
 
 void write_csv(const BacktestResult& r, const std::string& dir) {
-  ::mkdir(dir.c_str(), 0755);
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);  // creates parent folders too
+  // One row per strategy: the headline numbers, for sweeps across latencies, fill models and days.
+  if (std::FILE* f = std::fopen((dir + "/summary.csv").c_str(), "w")) {
+    std::fprintf(f, "strategy,latency_us,cross_fill,fills,shares,edge_c,markout_1s_c,markout_5s_c,markout_30s_c,"
+                    "pnl,alone_pct,oos_r2\n");
+    for (const StrategyResult& st : r.strategies) {
+      double al = 0;
+      for (const FillRecord& x : st.fills) al += x.alone;
+      const double n = st.fills.empty() ? 1.0 : static_cast<double>(st.fills.size());
+      std::fprintf(f, "%s,%llu,%.3f,%zu,%lld,%.4f,%.4f,%.4f,%.4f,%.2f,%.1f,%.4f\n", st.params.name.c_str(),
+                   static_cast<unsigned long long>(r.cfg.latency_ns / 1000), r.cfg.cross_fill, st.fills.size(),
+                   static_cast<long long>(st.shares_filled()), markout(r, st, 0), markout(r, st, kSec),
+                   markout(r, st, 5 * kSec), markout(r, st, 30 * kSec), st.final_pnl, 100.0 * al / n,
+                   r.signal.r2_out);
+    }
+    std::fclose(f);
+  }
   if (std::FILE* f = std::fopen((dir + "/series.csv").c_str(), "w")) {
     std::fprintf(f, "t,mid,fv,signal_bps");
     for (const StrategyResult& s : r.strategies) std::fprintf(f, ",pnl_%s", s.params.name.c_str());
@@ -197,7 +217,7 @@ int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr,
                  "usage: %s FILE|- [--etf QQQ] [--holdings A,B,..] [--calib HH:MM-HH:MM] [--test HH:MM-HH:MM]\n"
-                 "          [--latency-us N] [--size N] [--out DIR]\n",
+                 "          [--latency-us N] [--cross-fill F] [--size N] [--out DIR]\n",
                  argv[0]);
     return 2;
   }
@@ -221,6 +241,7 @@ int main(int argc, char** argv) {
     } else if (a == "--test") {
       if (!parse_window(next(), cfg.test_start, cfg.test_end)) return std::fprintf(stderr, "bad --test\n"), 2;
     } else if (a == "--latency-us") cfg.latency_ns = std::strtoull(next(), nullptr, 10) * 1000;
+    else if (a == "--cross-fill") cfg.cross_fill = std::atof(next());
     else if (a == "--size") size = std::atol(next());
     else if (a == "--out") out = next();
     else {

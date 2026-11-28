@@ -9,3 +9,4 @@ bbo*.csv
 compile_commands.json
 *.itch.gz
 backtest_out/
+sweep_out/

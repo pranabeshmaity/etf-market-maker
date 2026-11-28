@@ -106,9 +106,10 @@ TEST(bt_post_only_rejects_crossing_orders) {
   CHECK(o.done);
 }
 
-// End to end: an "ETF" that is exactly half stock A plus half stock B. The
-// backtest must learn that from the data and close every position.
-TEST(bt_end_to_end_learns_basket_and_flattens) {
+// A hand-built feed: an "ETF" that is exactly half stock A plus half stock B,
+// requoted every second around a random walk.
+namespace {
+std::vector<std::uint8_t> basket_feed() {
   std::vector<std::uint8_t> buf;
   itch::Writer w(buf);
   w.stock_directory(0, 1, "ETF");
@@ -138,7 +139,10 @@ TEST(bt_end_to_end_learns_basket_and_flattens) {
     quote(ts, 3, "BBB", b);
     quote(ts + 1000, 1, "ETF", na * a + nb * b);
   }
+  return buf;
+}
 
+BacktestConfig basket_config() {
   BacktestConfig cfg;
   cfg.etf = "ETF";
   cfg.holdings = {"AAA", "BBB"};
@@ -147,13 +151,25 @@ TEST(bt_end_to_end_learns_basket_and_flattens) {
   cfg.test_start = hhmm(9, 33);
   cfg.test_end = hhmm(9, 35);
   cfg.microprice_constituents = false;
+  return cfg;
+}
+
+BacktestResult run(const BacktestConfig& cfg, const std::vector<std::uint8_t>& buf) {
+  EtfBacktest bt(cfg);
+  itch::Parser<EtfBacktest> p(bt);
+  p.parse(buf.data(), buf.size());
+  return bt.finish();
+}
+}  // namespace
+
+// End to end: the backtest must learn the basket from the data and close every position.
+TEST(bt_end_to_end_learns_basket_and_flattens) {
+  const std::vector<std::uint8_t> buf = basket_feed();
+  BacktestConfig cfg = basket_config();
   cfg.strategies = {{"naive", Signal::None, -1e9, 0.0, 100, 1000, 0},
                     {"comb", Signal::Combined, 0.0, 0.0, 100, 1000, 300},
                     {"pull_all", Signal::None, -1e9, 0.0, 100, 1000, 0, 1000}};
-  EtfBacktest bt(cfg);
-  itch::Parser<EtfBacktest> p(bt);
-  CHECK_EQ(p.parse(buf.data(), buf.size()), buf.size());
-  const BacktestResult r = bt.finish();
+  const BacktestResult r = run(cfg, buf);
 
   CHECK(r.etf_found);
   CHECK_EQ(r.holdings_found, 2u);
@@ -172,4 +188,22 @@ TEST(bt_end_to_end_learns_basket_and_flattens) {
     CHECK(std::isfinite(s.final_pnl));
   }
   CHECK(!r.series.empty());
+}
+
+// Cautious fill mode: with cross_fill = 0 a new contra order at our price never trades with us.
+TEST(bt_cross_fill_zero_removes_crossing_fills) {
+  const std::vector<std::uint8_t> buf = basket_feed();
+  auto crosses = [](const BacktestResult& r) {
+    long n = 0;
+    for (const FillRecord& f : r.strategies[0].fills) n += f.kind == 'X';
+    return n;
+  };
+  BacktestConfig cfg = basket_config();
+  cfg.strategies = {{"naive", Signal::None, -1e9, 0.0, 100, 1000, 0}};
+  const BacktestResult full = run(cfg, buf);
+  cfg.cross_fill = 0.0;
+  const BacktestResult none = run(cfg, buf);
+  CHECK(crosses(full) > 0);
+  CHECK_EQ(crosses(none), 0L);
+  CHECK_EQ(none.strategies[0].pos, 0);
 }

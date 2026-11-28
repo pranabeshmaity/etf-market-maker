@@ -1,5 +1,7 @@
 # etf-market-maker
 
+[![CI](https://github.com/pranabeshmaity/etf-market-maker/actions/workflows/ci.yml/badge.svg)](https://github.com/pranabeshmaity/etf-market-maker/actions/workflows/ci.yml)
+
 A from-scratch C++20 trading stack in four layers:
 
 1. **Limit order book + matching engine**: price-time priority, limit/market orders, GTC/IOC/FOK, cancel/modify, self-trade prevention.
@@ -7,7 +9,7 @@ A from-scratch C++20 trading stack in four layers:
 3. **ETF market-making and arbitrage engine**: an agent-based market where a market maker quotes an ETF against its 20-stock basket, hedges, arbitrages and creates/redeems units, with exact PnL attribution and markout analysis.
 4. **Real-data backtest: QQQ market making on a full NASDAQ trading day.** QQQ's fair value is learned from 30 of its holdings, an order-level queue-position fill model is applied with order-entry latency, and eight quoting strategies are compared on real order flow.
 
-It's header-only with no third-party dependencies (tests use a tiny built-in framework). It builds cleanly with GCC 13 and Clang 18 under `-Wall -Wextra -Wpedantic`, and the test suite passes under AddressSanitizer and UBSan.
+It's header-only with no third-party dependencies (tests use a tiny built-in framework). Every push is built and tested by GitHub Actions on Linux (GCC 13 and Clang 18 with `-Wall -Wextra -Wpedantic -Werror`, plus an AddressSanitizer/UBSan build) and on macOS (Apple Silicon).
 
 ```
                     ┌──────────────────────────────────────────────┐
@@ -34,7 +36,7 @@ It's header-only with no third-party dependencies (tests use a tiny built-in fra
 # macOS: xcode-select --install && brew install cmake
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-ctest --test-dir build --output-on-failure        # 29 tests
+ctest --test-dir build --output-on-failure        # 30 tests
 
 # sanitizers
 cmake -S . -B build-asan -DTE_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug && cmake --build build-asan -j && ./build-asan/unit_tests
@@ -271,10 +273,44 @@ How each strategy got filled
 - **Hedging with the basket costs more than it saves at this horizon.** Crossing 30 stocks' spreads cost $2,454, against $805 of rebates.
 - **One day of PnL is mostly inventory noise.** Most of naive's −$948 comes from a 45-cent rally just after 14:00, which caught it short close to its 2,000-share limit. That's why the analysis leans on markouts and fill decomposition rather than on PnL.
 
+**Robustness checks** (`scripts/sweep.py`)
+
+```bash
+python3 scripts/sweep.py latency qqq_day.itch   # 7 latencies + a pessimistic fill model; writes docs/sweep_latency.csv
+```
+
+*Speed is the edge.* The same day was replayed with order entry and cancel latency from 20 µs to 2 ms:
+
+```
+1-second markout (cents/share) by order latency
+latency      20 us   50 us  100 us  200 us  500 us    1 ms    2 ms
+naive       -0.216  -0.216  -0.215  -0.215  -0.216  -0.217  -0.221
+combined    -0.184  -0.183  -0.184  -0.186  -0.182  -0.185  -0.190
+naive_pull  +0.304  +0.171  +0.106  +0.094  -0.014  -0.094  -0.132
+comb_pull   +0.434  +0.342  +0.251  +0.217  +0.062  -0.028  -0.091
+```
+
+![Latency](docs/backtest_latency.png)
+
+- Strategies that never react (`naive`, `combined`) lose the same amount at every speed.
+- Quote pulling only pays when the cancel lands before the level flips. At 20 µs `comb_pull` is the last order left in only 2% of its fills, against 67% at 2 ms, and its edge disappears somewhere between 0.5 and 1 ms. That puts a number on why market makers spend so much on latency.
+
+*Pessimistic fill model.* `--cross-fill 0` assumes every contra order that arrived at our price was post-only, so it never trades with us. That removes the "cross" fills, the model's most optimistic assumption:
+
+```
+no crossing fills (200 us)  fills  edge@fill  markout 1s    5s     30s
+naive                        2522    0.501     -0.219    -0.238  -0.215
+combined                     1213    0.514     -0.054    -0.032  +0.057
+naive_pull                    460    0.617     +0.295    +0.310  +0.341
+comb_pull                     336    0.635     +0.366    +0.418  +0.429
+```
+
+The conclusion holds. Even when every remaining fill earns the full half spread, joining the queue naively loses 0.22¢ a share within a second, while the pull strategies earn +0.30¢ to +0.37¢.
+
 **Caveats.**
 
 - Fills are optimistic: the simulated orders add liquidity without displacing anyone, and the busiest strategy's fills equal 33% of QQQ's NASDAQ volume.
-- A "cross" fill assumes the contra order would have traded with us. A post-only order would have been rejected instead.
+- A "cross" fill assumes the contra order would have traded with us, when a post-only order would have been rejected. The pessimistic run above removes those fills, and the conclusion holds.
 - Only NASDAQ's own book is visible.
 - It is one day, and fees and rebates are flat approximations of the 2019 schedule.
 
@@ -288,7 +324,8 @@ include/bt/      real-data backtest: ridge regression, queue-position order, ETF
 apps/            itch_replay, itch_gen, itch_filter, etf_sim, etf_backtest
 bench/           bench_lob
 tests/           unit, differential-fuzz and ground-truth tests
-scripts/         plot_etf.py, plot_backtest.py
+scripts/         plot_etf.py, plot_backtest.py, sweep.py (latency / multi-day robustness)
+.github/         CI: build + tests on Linux (GCC, Clang, sanitizers) and macOS
 docs/            charts
 ```
 

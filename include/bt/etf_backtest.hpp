@@ -83,6 +83,9 @@ struct BacktestConfig {
   bool microprice_constituents = true;  // basket index from constituent microprices (else mids)
   double maker_rebate = 0.0020;  // $/share for providing liquidity
   double taker_fee = 0.0030;     // $/share for taking liquidity
+  // Share of a new contra order at our price that trades with us. 1 = all of it;
+  // 0 = assume every such order was post-only and would have been rejected.
+  double cross_fill = 1.0;
   std::vector<StrategyParams> strategies;
 };
 
@@ -323,6 +326,9 @@ class EtfBacktest {
   }
 
   void etf_add(lob::Side side, lob::Price px, lob::Qty shares) {
+    if (cfg_.cross_fill < 1.0)
+      shares = static_cast<lob::Qty>(std::floor(static_cast<double>(shares) * std::max(0.0, cfg_.cross_fill)));
+    if (shares <= 0) return;
     for (Strat& s : strats_)
       for (SimOrder& so : side == lob::Side::Buy ? s.asks : s.bids) {
         const lob::Qty f = so.on_add(side, px, shares);

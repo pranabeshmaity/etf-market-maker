@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux / GCC 13
+            os: ubuntu-24.04
+            cxx: g++-13
+            build_type: Release
+            sanitize: "OFF"
+            extra_flags: -Werror
+          - name: Linux / Clang 18
+            os: ubuntu-24.04
+            cxx: clang++-18
+            build_type: Release
+            sanitize: "OFF"
+            extra_flags: -Werror
+          - name: Linux / GCC 13 + ASan + UBSan
+            os: ubuntu-24.04
+            cxx: g++-13
+            build_type: Debug
+            sanitize: "ON"
+            extra_flags: -Werror
+          - name: macOS / Apple Silicon / Clang
+            os: macos-14
+            cxx: clang++
+            build_type: Release
+            sanitize: "OFF"
+            extra_flags: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        env:
+          CXX: ${{ matrix.cxx }}
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DTE_NATIVE=OFF
+          -DTE_SANITIZE=${{ matrix.sanitize }}
+          -DCMAKE_CXX_FLAGS="${{ matrix.extra_flags }}"
+
+      - name: Build
+        run: cmake --build build -j 4
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke test the tools
+        run: |
+          ./build/itch_gen synth.itch 2000000 50
+          ./build/itch_replay synth.itch --top 3
+          ./build/etf_sim --hours 0.5 --quiet --out etf_out
