@@ -1,0 +1,47 @@
+Real-data ETF market-making backtest: QQQ vs 30 holdings (NASDAQ TotalView-ITCH 5.0)
+  data: 15969455 messages, 04:00:00 - 20:00:00; found QQQ and 30/30 holdings
+  calibration 09:35:00-10:00:00, test 10:00:00-15:55:00, decision grid 10 ms, order latency 200 us
+
+Fair value model (basket learned by ridge regression on 1-second returns)
+  in-sample R^2 0.748 (1500 samples), out-of-sample R^2 0.550, sum of betas 0.891
+  largest weights: MSFT 0.185 AAPL 0.143 CSCO 0.087 FB 0.064 AMZN 0.047 CMCSA 0.040 INTC 0.036 MU 0.032 CSX 0.031 QCOM 0.027
+
+Signals vs forward QQQ mid returns, out of sample on a 100 ms grid (n = 213000, threshold 0.25 bp)
+  signal       sd bp |           correlation |    up-minus-down (bp) |              hit rate
+                     |     1s     5s     30s |     1s     5s     30s |     1s     5s     30s
+  basket       0.394 |  0.104  0.066   0.055 |  0.082  0.112   0.230 |  61.3%  56.3%   55.2%
+  imbalance    0.133 |  0.296  0.203   0.093 |  0.348  0.551   0.945 |  79.7%  71.1%   58.2%
+  combined     0.445 |  0.180  0.119   0.076 |  0.138  0.200   0.333 |  68.6%  60.5%   56.6%
+  hit rate = share of next nonzero mid moves in the signal's direction when |signal| > threshold
+
+Market making (quote size 100, maker rebate $0.0020, taker fee $0.0030; all positions closed at the end)
+  strategy       fills    shares edge@fill      1 s      5 s     30 s   rebates     costs      PnL $    PnL/sh max|pos|
+                                     c/sh     c/sh     c/sh     c/sh         $         $                cents         
+  naive           9905    921437    0.110   -0.215   -0.216   -0.222   1842.87      4.68    -948.13    -0.103     2099
+  skew            9744    906262    0.111   -0.214   -0.214   -0.231   1812.52      3.12    -460.66    -0.051     1175
+  basket          6118    571814    0.113   -0.199   -0.195   -0.142   1143.63      1.82    +549.67    +0.096     2099
+  imbalance       8761    820041    0.113   -0.199   -0.186   -0.156   1640.08      0.86    +180.36    +0.022      863
+  combined        4140    389247    0.123   -0.186   -0.172   -0.070    778.49      0.76    +659.38    +0.169     2087
+  comb_hedged     4279    402312    0.124   -0.194   -0.203   -0.130    804.62   2454.28    -333.68    -0.083     1100
+  naive_pull       627     58457    0.451    0.094    0.079   -0.034    116.91     14.20   +1098.92    +1.880     2050
+  comb_pull        418     38721    0.509    0.217    0.236    0.157     77.44      9.37    +374.34    +0.967     2001
+
+  edge@fill = mid of the real book just before the fill - our price (half the spread for a normal passive fill);
+  the 1/5/30 s columns are markouts: what each share is worth that long after the fill.
+  costs = spread crossed + taker fees on basket hedges and the final close-out.
+  QQQ traded 2810845 shares on NASDAQ in the test window; the busiest strategy's fills equal 32.8% of that.
+  (our simulated order adds liquidity without displacing anyone, so fill counts are optimistic.)
+
+  strategy       orders  rejected queue@join    pulls   hedges | fills: queue sweep cross    alone
+  naive           32225         8       1772        0        0 |            25%     0%    75%      75%
+  skew            32737         8       1769        0        0 |            25%     0%    75%      75%
+  basket          32056         4       1975        0        0 |            25%     0%    75%      75%
+  imbalance       35376         8       1778        0        0 |            25%     0%    75%      75%
+  combined        34468         1       2152        0        0 |            25%     0%    74%      75%
+  comb_hedged     34697         1       2121        0      102 |            25%     0%    74%      75%
+  naive_pull      44343         1       2866    28282        0 |            74%     1%    25%      26%
+  comb_pull       39388         0       3085    17576        0 |            80%     1%    19%      20%
+  queue = an order behind ours traded; sweep = the market traded through our price;
+  cross = a new contra order arrived at our price; alone = no real order was left at our price.
+
+Replayed in 5.0 s. Wrote backtest_out/series.csv and backtest_out/fills_<strategy>.csv
