@@ -31,13 +31,13 @@ jobs:
             sanitize: "ON"
             extra_flags: -Werror
           - name: macOS / Apple Silicon / Clang
-            os: macos-14
+            os: macos-latest
             cxx: clang++
             build_type: Release
             sanitize: "OFF"
             extra_flags: ""
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Configure
         env:
